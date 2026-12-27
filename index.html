@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Truyền tin bằng sóng âm</title>
+<meta name="description" content="Trang thu phát dữ liệu bằng sóng âm giữa điện thoại và laptop. Gõ một câu, điện thoại phát ra loa bằng điều chế QPSK hoặc OFDM; laptop nghe bằng micro, đồng bộ khung, ước lượng kênh và giải mã lại chữ. Hiển thị chòm sao, dạng sóng, phổ và đáp ứng kênh như bài thực hành thông tin vô tuyến.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mut:light-dark(#5b6670,#9aa6b2);--line:light-dark(#e3e7eb,#2a3138);--card:light-dark(#f5f7f9,#171d23);--acc:#ffd84a;--acc-ink:#101418;--blue:light-dark(#1f5fa8,#7fb3ff);--red:light-dark(#c2364b,#ff8a9a);--ok:light-dark(#1d7a45,#6fdc9c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(30px,6vw,48px);line-height:1.05;margin:0 0 8px;font-weight:700}
+h2{font-size:20px;margin:28px 0 10px}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:600}
+button.go{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+canvas{width:100%;height:180px;display:block;background:var(--card);border-radius:10px}
+.mut{color:var(--mut);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+header p{max-width:62ch;margin:0}
+.tabs{display:flex;gap:8px;margin:18px 0 6px;flex-wrap:wrap}
+.tabs a{padding:10px 18px;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink);font-weight:600;min-height:44px;display:inline-flex;align-items:center}
+.tabs a[aria-current=page]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<header>
+  <h1>Truyền tin bằng sóng âm</h1>
+  <p>Điện thoại mở tab <b>Phát</b>, laptop mở tab <b>Thu</b>. Gõ một câu, bấm Phát: điện thoại biến chữ thành bit, điều chế QPSK hoặc OFDM rồi phát ra loa; laptop nghe bằng micro và giải mã lại.</p>
+  <nav class="tabs"><a href="#phat" id="t-phat">Phát (điện thoại)</a><a href="#thu" id="t-thu">Thu (laptop)</a></nav>
+</header>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+textarea{width:100%;min-height:96px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg label{padding:10px 16px;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px}
+.seg input{accent-color:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td{padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+td:last-child{text-align:right;font-weight:600}
+.bits{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere;background:var(--card);padding:10px;border-radius:10px}
+.cap{font-size:13px;color:var(--mut);margin:6px 0 16px}
+</style>
+<section id="phat">
+  <div class="grid">
+    <div>
+      <h2>Tin cần gửi</h2>
+      <textarea id="msg" maxlength="200">Xin chào thầy! Đây là tin gửi bằng sóng âm.</textarea>
+      <div class="row">
+        <div class="seg" role="radiogroup" aria-label="Kiểu điều chế">
+          <label><input type="radio" name="mode" id="m-qpsk" value="QPSK" checked> QPSK</label>
+          <label><input type="radio" name="mode" id="m-ofdm" value="OFDM"> OFDM</label>
+        </div>
+        <label class="mut">Lặp <select id="rep"><option value="1">1 lần</option><option value="3">3 lần</option></select></label>
+      </div>
+      <div class="row">
+        <label class="mut" style="flex:1">Âm lượng <input id="vol" type="range" min="0.1" max="1" step="0.05" value="0.8" style="width:100%"></label>
+      </div>
+      <div class="row"><button class="go" id="play">▶ Phát</button><span id="pstat" class="mut"></span></div>
+      <p class="mut">QPSK chậm nhưng bền (khoảng 200 b/s). OFDM nhanh hơn nhiều nhưng cần phòng yên tĩnh. Đặt điện thoại cách laptop 20–50 cm, âm lượng vừa phải.</p>
+    </div>
+    <div>
+      <h2>Thông số hệ thống</h2>
+      <table id="params"></table>
+    </div>
+  </div>
+  <h2>St – dòng bit (độ dài, dữ liệu, tổng kiểm tra)</h2>
+  <div id="txbits" class="bits"></div>
+  <div class="grid">
+    <div><h2>A – chòm sao QPSK phát</h2><canvas id="cTxConst" style="height:240px"></canvas><p class="cap">10 → 1+j, 00 → −1+j, 01 → −1−j, 11 → 1−j (chòm sao trên lớp).</p></div>
+    <div><h2>Phổ tín hiệu phát</h2><canvas id="cTxSpec" style="height:240px"></canvas><p class="cap">Chirp đồng bộ quét 1,5–6,5 kHz; QPSK ở quanh 3 kHz, OFDM chiếm 2,25–6,7 kHz.</p></div>
+  </div>
+  <h2>Tín hiệu phát ra loa</h2>
+  <canvas id="cTxWave"></canvas>
+  <p class="cap">Khung truyền = chirp đồng bộ → khoảng lặng → ký hiệu huấn luyện (pilot) → dữ liệu.</p>
+</section>
+
+<style>
+.big{background:var(--acc);color:var(--acc-ink);border-radius:14px;padding:18px 20px;margin:16px 0;font-size:clamp(20px,3.6vw,30px);font-weight:700;min-height:76px;overflow-wrap:anywhere}
+.big small{display:block;font-size:14px;font-weight:600;opacity:.75}
+.meter{height:12px;border-radius:6px;background:var(--card);overflow:hidden;flex:1;min-width:120px}
+.meter i{display:block;height:100%;width:0;background:var(--ok)}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700}
+.badge.ok{background:var(--ok);color:var(--bg)}.badge.bad{background:var(--red);color:var(--bg)}
+#log{font-size:14px;color:var(--mut);max-height:140px;overflow:auto}
+</style>
+<section id="thu" hidden>
+  <div class="row">
+    <button class="go" id="listen">🎙 Bắt đầu nghe</button>
+    <div class="meter" aria-label="Mức âm thanh"><i id="lvl"></i></div>
+  </div>
+  <div class="row"><label class="mut">Hoặc chọn file ghi âm (wav, mp3…): <input type="file" id="file" accept="audio/*"></label></div>
+  <p id="rstat" class="mut">Bấm “Bắt đầu nghe” rồi bấm Phát trên điện thoại.</p>
+  <div class="big" id="out"><small>Tin nhận được</small>…</div>
+  <div class="grid">
+    <div><h2>Chòm sao thu (trước cân bằng)</h2><canvas id="cRaw" style="height:260px"></canvas><p class="cap">Y = H·X + nhiễu: kênh làm xoay và co giãn các điểm.</p></div>
+    <div><h2>Sau khi chia cho H</h2><canvas id="cEq" style="height:260px"></canvas><p class="cap">X = Y/H: các điểm quay về đúng 4 góc phần tư.</p></div>
+  </div>
+  <h2>Tín hiệu thu quanh khung</h2>
+  <canvas id="cRxWave"></canvas>
+  <p class="cap">Vạch vàng: điểm bắt đầu khung tìm bằng tương quan với chirp.</p>
+  <div id="ofdmPlots" hidden>
+    <div class="grid">
+      <div><h2>Đáp ứng kênh |H(f)|</h2><canvas id="cH"></canvas><p class="cap">Ước lượng từ 2 symbol huấn luyện; chỗ lõm là kênh chọn lọc tần số do tiếng vọng.</p></div>
+      <div><h2>Hàm đồng bộ S(m) theo GI</h2><canvas id="cS"></canvas><p class="cap">S(m) = Σ y(m+i)·y(m+i+N), đỉnh gần 0 là điểm bắt đầu symbol.</p></div>
+    </div>
+  </div>
+  <h2>Bit thu được</h2>
+  <div id="rxbits" class="bits">—</div>
+  <h2>Nhật ký</h2>
+  <div id="log"></div>
+</section>
+
+</div>
+<script src="dsp.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const probe = document.createElement('i'); probe.hidden = true; document.body.append(probe);
+const css = n => { probe.style.color = 'var(' + n + ')'; return getComputedStyle(probe).color || '#888'; };
+
+// ---------- vẽ ----------
+function prep(c) { const r = c.getBoundingClientRect(), d = devicePixelRatio || 1; c.width = Math.max(1, r.width * d); c.height = Math.max(1, r.height * d); const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, r.width, r.height); return [g, r.width, r.height]; }
+function wave(c, x, marks) {
+  const [g, w, h] = prep(c); if (!x || !x.length) return; let mx = 1e-9; for (const v of x) mx = Math.max(mx, Math.abs(v));
+  g.strokeStyle = css('--blue'); g.lineWidth = 1; g.beginPath();
+  const step = x.length / w;
+  for (let px = 0; px < w; px++) { let lo = 1, hi = -1; const a = Math.floor(px * step), b = Math.max(a + 1, Math.floor((px + 1) * step)); for (let i = a; i < b && i < x.length; i++) { lo = Math.min(lo, x[i] / mx); hi = Math.max(hi, x[i] / mx); } g.moveTo(px + .5, h / 2 - hi * h * .45); g.lineTo(px + .5, h / 2 - lo * h * .45); }
+  g.stroke();
+  (marks || []).forEach(m => { g.fillStyle = '#ffd84a'; g.fillRect(m * w / x.length - 1, 0, 3, h); });
+}
+function line(c, pts, opt) {
+  const [g, w, h] = prep(c); if (!pts.length) return; opt = opt || {};
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = opt.y0 ?? Math.min(...ys), y1 = Math.max(...ys) || 1;
+  const X = v => 36 + (v - x0) / (x1 - x0 || 1) * (w - 46), Y = v => h - 22 - (v - y0) / (y1 - y0 || 1) * (h - 34);
+  g.strokeStyle = css('--line'); g.beginPath(); g.moveTo(36, h - 22); g.lineTo(w - 10, h - 22); g.stroke();
+  g.strokeStyle = css('--blue'); g.lineWidth = 1.6; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))); g.stroke();
+  g.fillStyle = css('--mut'); g.font = '11px Manrope,sans-serif'; g.fillText(opt.xl0 ?? x0.toFixed(0), 36, h - 6); const t = opt.xl1 ?? x1.toFixed(0); g.fillText(t, w - 10 - g.measureText(t).width, h - 6);
+  if (opt.mark != null) { g.fillStyle = '#ffd84a'; g.fillRect(X(opt.mark) - 1, 6, 3, h - 28); }
+}
+function constel(c, pts, color) {
+  const [g, w, h] = prep(c), s = Math.min(w, h); let mx = 0.9; for (const p of pts) mx = Math.max(mx, Math.abs(p[0]), Math.abs(p[1]));
+  const cx = w / 2, cy = h / 2, k = s * .44 / mx;
+  g.strokeStyle = css('--line'); g.beginPath(); g.moveTo(cx - s / 2, cy); g.lineTo(cx + s / 2, cy); g.moveTo(cx, cy - s / 2); g.lineTo(cx, cy + s / 2); g.stroke();
+  g.fillStyle = css('--mut'); g.font = '12px Manrope,sans-serif';
+  [['10', 1, 1], ['00', -1, 1], ['01', -1, -1], ['11', 1, -1]].forEach(([l, a, b]) => g.fillText(l, cx + a * .707 * k + 6, cy - b * .707 * k - 6));
+  g.fillStyle = color || css('--blue'); g.globalAlpha = pts.length > 200 ? .5 : .85;
+  for (const p of pts) { g.beginPath(); g.arc(cx + p[0] * k, cy - p[1] * k, 2.6, 0, 7); g.fill(); }
+  g.globalAlpha = 1;
+}
+function spectrum(c, x) {
+  const N = 8192, re = new Float64Array(N), im = new Float64Array(N), acc = new Float64Array(N / 2); let cnt = 0;
+  for (let st = 0; st + N <= x.length; st += N / 2) { re.fill(0); im.fill(0); for (let i = 0; i < N; i++) re[i] = x[st + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); DSP.fft(re, im); for (let k = 0; k < N / 2; k++) acc[k] += re[k] * re[k] + im[k] * im[k]; cnt++; }
+  const pts = []; for (let k = 0; k < N / 2; k += 8) { const f = k * DSP.FS / N; if (f > 9000) break; pts.push([f, 10 * Math.log10(acc[k] / (cnt || 1) + 1e-9)]); }
+  const top = Math.max(...pts.map(p => p[1])); line(c, pts.map(p => [p[0], Math.max(p[1], top - 60)]), { xl0: '0 Hz', xl1: '9 kHz' });
+}
+const bitStr = b => b.join('').replace(/(.{8})/g, '$1 ').trim();
+
+// ---------- tab ----------
+function route() { const t = location.hash === '#thu' ? 'thu' : 'phat'; $('phat').hidden = t !== 'phat'; $('thu').hidden = t !== 'thu'; $('t-phat').toggleAttribute('aria-current', t === 'phat'); $('t-thu').toggleAttribute('aria-current', t === 'thu'); document.querySelectorAll('[aria-current]').forEach(a => a.setAttribute('aria-current', 'page')); if (t === 'phat') drawTx(); }
+addEventListener('hashchange', route);
+
+// ---------- PHÁT ----------
+let tx = null, actx = null;
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+function build() { tx = mode() === 'QPSK' ? DSP.buildQPSK($('msg').value) : DSP.buildOFDM($('msg').value); return tx; }
+function drawTx() {
+  build();
+  $('params').innerHTML = [['Kiểu điều chế', tx.mode], ['Fs', '48 000 Hz'], ...tx.params, ['Số byte gửi', tx.bytes.length - 2 + ' (+ 2 byte khung)'], ['Thời gian phát', (tx.signal.length / DSP.FS).toFixed(2) + ' s']]
+    .map(([a, b]) => '<tr><td>' + a + '</td><td>' + String(b).replace(/</g, '&lt;') + '</td></tr>').join('');
+  $('txbits').textContent = bitStr(tx.bits.slice(0, 256)) + (tx.bits.length > 256 ? ' …' : '') + '   (' + tx.bits.length + ' bit)';
+  constel($('cTxConst'), tx.syms.slice(0, 400), css('--red'));
+  wave($('cTxWave'), tx.signal); spectrum($('cTxSpec'), tx.signal);
+}
+['msg', 'm-qpsk', 'm-ofdm'].forEach(id => $(id).addEventListener('input', () => { clearTimeout(drawTx.t); drawTx.t = setTimeout(drawTx, 250); }));
+$('play').addEventListener('click', async () => {
+  try {
+    build(); actx = actx || new (window.AudioContext || window.webkitAudioContext)(); await actx.resume();
+    const rep = +$('rep').value, gap = DSP.FS, len = tx.signal.length * rep + gap * (rep - 1), buf = actx.createBuffer(1, len, DSP.FS), ch = buf.getChannelData(0), v = +$('vol').value;
+    for (let r = 0; r < rep; r++) for (let i = 0; i < tx.signal.length; i++) ch[r * (tx.signal.length + gap) + i] = tx.signal[i] * v;
+    const src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination); src.start();
+    $('pstat').textContent = 'Đang phát ' + (len / DSP.FS).toFixed(1) + ' s…'; $('play').disabled = true;
+    src.onended = () => { $('pstat').textContent = 'Đã phát xong.'; $('play').disabled = false; };
+  } catch (e) { $('pstat').textContent = 'Không phát được âm thanh: ' + e.message; $('play').disabled = false; }
+});
+
+// ---------- THU ----------
+const log = t => { const p = document.createElement('div'); p.textContent = new Date().toLocaleTimeString() + '  ' + t; $('log').prepend(p); };
+let buf = new Float32Array(0), consumed = 0, stream = null, rctx = null, proc = null, timer = null, carry = 0, lastIn = 0;
+function append(x) { const n = new Float32Array(buf.length + x.length); n.set(buf); n.set(x, buf.length); buf = n;
+  const max = DSP.FS * 30; if (buf.length > max) { const cut = buf.length - max; buf = buf.slice(cut); consumed = Math.max(0, consumed - cut); } }
+function resampleChunk(x, fsIn) { // nội suy tuyến tính có nhớ pha giữa các khối
+  if (fsIn === DSP.FS) return x; const r = fsIn / DSP.FS, out = []; let t = carry;
+  while (t < x.length - 1) { const k = Math.floor(t), f = t - k; out.push((k < 0 ? lastIn : x[k]) * (1 - f) + x[k + 1] * f); t += r; }
+  carry = t - x.length; lastIn = x[x.length - 1]; return Float32Array.from(out);
+}
+function show(r) {
+  $('out').innerHTML = '<small>Tin nhận được · ' + r.mode + ' · ' + '<span class="badge ' + (r.ok ? 'ok">tổng kiểm tra đúng' : 'bad">có bit lỗi') + '</span></small>';
+  $('out').append(document.createTextNode(r.text || '(rỗng)'));
+  constel($('cRaw'), r.raw.slice(0, 600), css('--red')); constel($('cEq'), r.eq.slice(0, 600));
+  $('rxbits').textContent = bitStr(r.bits.slice(0, 512)) + (r.bits.length > 512 ? ' …' : '');
+  const a = Math.max(0, r.detect.pos - 4800), b = Math.min(buf.length, r.end + 4800);
+  wave($('cRxWave'), buf.subarray(a, b), [r.detect.pos - a]);
+  $('ofdmPlots').hidden = r.mode !== 'OFDM';
+  if (r.mode === 'OFDM') { line($('cH'), r.Hmag, { y0: 0, xl0: Math.round(r.Hmag[0][0]) + ' Hz', xl1: Math.round(r.Hmag[r.Hmag.length - 1][0]) + ' Hz' }); line($('cS'), r.Sm, { mark: 0, xl0: '−300', xl1: '+300 mẫu' }); }
+  log((r.ok ? 'Nhận đúng: ' : 'Nhận có lỗi: ') + r.mode + ', ' + r.len + ' byte, độ khớp chirp ' + r.detect.score.toFixed(2));
+}
+function scan() {
+  const from = Math.max(consumed, buf.length - DSP.FS * 8); if (buf.length - from < DSP.LC * 3) return;
+  const r = DSP.decode(buf, from);
+  if (r.none) { consumed = Math.max(consumed, buf.length - DSP.LC * 2); return; }
+  if (r.wait) { consumed = Math.max(consumed, r.detect.pos - 10); $('rstat').textContent = 'Đã bắt được khung ' + r.detect.type + ', đang chờ hết dữ liệu…'; return; }
+  if (r.fail) { consumed = r.detect.pos + DSP.LC; return; }
+  consumed = r.end; show(r); $('rstat').textContent = 'Đang nghe… (có thể phát tiếp)';
+}
+async function startListen() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) {
+    $('rstat').textContent = e.name === 'NotFoundError' ? 'Không tìm thấy micro.' : 'Micro không dùng được ở đây (bị chặn hoặc chưa cho phép). Mở trang trên trình duyệt laptop, hoặc dùng mục chọn file ghi âm.';
+    return;
+  }
+  rctx = new (window.AudioContext || window.webkitAudioContext)(); await rctx.resume();
+  const src = rctx.createMediaStreamSource(stream); proc = rctx.createScriptProcessor(4096, 1, 1);
+  buf = new Float32Array(0); consumed = 0; carry = 0;
+  proc.onaudioprocess = e => { const x = e.inputBuffer.getChannelData(0); let p = 0; for (const v of x) p = Math.max(p, Math.abs(v)); $('lvl').style.width = Math.min(100, p * 140) + '%'; append(resampleChunk(Float32Array.from(x), rctx.sampleRate)); };
+  src.connect(proc); proc.connect(rctx.destination);
+  timer = setInterval(scan, 700);
+  $('listen').textContent = '■ Dừng'; $('rstat').textContent = 'Đang nghe (micro ' + rctx.sampleRate + ' Hz)… bấm Phát trên điện thoại.'; log('Bắt đầu nghe');
+}
+function stopListen() { clearInterval(timer); timer = null; stream && stream.getTracks().forEach(t => t.stop()); proc && proc.disconnect(); rctx && rctx.close(); stream = null; $('listen').textContent = '🎙 Bắt đầu nghe'; $('lvl').style.width = '0'; $('rstat').textContent = 'Đã dừng.'; }
+$('listen').addEventListener('click', () => stream ? stopListen() : startListen());
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const ab = await f.arrayBuffer(), ctx = new (window.AudioContext || window.webkitAudioContext)(), au = await ctx.decodeAudioData(ab);
+    buf = DSP.resample(au.getChannelData(0), au.sampleRate); consumed = 0; ctx.close();
+    let found = 0;
+    for (let k = 0; k < 10; k++) { const r = DSP.decode(buf, consumed); if (r.none || r.wait || r.fail) break; consumed = r.end; show(r); found++; }
+    $('rstat').textContent = found ? 'Đã giải mã ' + found + ' khung từ file.' : 'Không tìm thấy khung nào trong file.';
+  } catch (err) { $('rstat').textContent = 'Không đọc được file: ' + err.message; }
+});
+
+route();
+addEventListener('resize', () => { if (!$('phat').hidden) drawTx(); });
+}
+</script>
+
+</body>
+</html>

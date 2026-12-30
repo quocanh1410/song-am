@@ -51,29 +51,6 @@
     return [1, 1];
   }
   function nearest(re, im) { const b = qpskDemap(re, im); return qpskMap(b[0], b[1]); }
-  // ---------- M-QAM: 4 (= QPSK), 8 (chữ nhật 4×2), 16 (vuông 4×4), mã Gray ----------
-  // 2 bit đầu chọn góc phần tư giống hệt QPSK trên lớp (b0 = 1 → I > 0, b1 = 0 → Q > 0);
-  // bit sau chọn biên độ: 1 → mức trong (±1), 0 → mức ngoài (±3).
-  const MOD = { 4: { b: 2, s: S2 }, 8: { b: 3, s: 1 / Math.sqrt(6) }, 16: { b: 4, s: 1 / Math.sqrt(10) } };
-  const MODS = [4, 8, 16];
-  function qamMap(bb, M) {
-    if (M === 4) return qpskMap(bb[0], bb[1]);
-    const si = bb[0] ? 1 : -1, sq = bb[1] ? -1 : 1, ai = bb[2] ? 1 : 3, aq = M === 16 ? (bb[3] ? 1 : 3) : 1, k = MOD[M].s;
-    return [si * ai * k, sq * aq * k];
-  }
-  function qamDemap(re, im, M) {
-    if (M === 4) return qpskDemap(re, im);
-    const k = MOD[M].s, b = [re >= 0 ? 1 : 0, im >= 0 ? 0 : 1, Math.abs(re) < 2 * k ? 1 : 0];
-    if (M === 16) b.push(Math.abs(im) < 2 * k ? 1 : 0);
-    return b;
-  }
-  const qamNearest = (re, im, M) => qamMap(qamDemap(re, im, M), M);
-  const qamPoints = M => { const o = []; for (let v = 0; v < M; v++) { const bb = []; for (let i = MOD[M].b - 1; i >= 0; i--) bb.push((v >> i) & 1); o.push({ bits: bb.join(''), p: qamMap(bb, M) }); } return o; };
-  function bitsToQam(bits, M) { const b = MOD[M].b, o = []; for (let i = 0; i < bits.length; i += b) { const bb = []; for (let j = 0; j < b; j++) bb.push(bits[i + j] || 0); o.push(qamMap(bb, M)); } return o; }
-  const modName = M => M === 4 ? '4-QAM (QPSK)' : M + '-QAM';
-  // Dãy huấn luyện riêng cho từng M: bên thu thử cả 3 dãy, dãy nào khớp thì biết M
-  const SEED_Q = { 4: 7, 8: 107, 16: 207 }, SEED_O = { 4: 11, 8: 111, 16: 211 };
-
   function bitsToSyms(bits) { const s = []; for (let i = 0; i < bits.length; i += 2) s.push(qpskMap(bits[i], bits[i + 1] || 0)); return s; }
 
   // Dãy giả ngẫu nhiên cố định (pilot / training)
@@ -98,10 +75,9 @@
 
   // ---------- QPSK đơn sóng mang ----------
   const Q = { fc: 3000, L: 480, train: 16, win0: 128, winL: 352, maxBytes: 64 };
-  function buildQPSK(text, M) {
-    M = MOD[M] ? M : 4;
+  function buildQPSK(text) {
     const bytes = frameBytes(text, Q.maxBytes), bits = bytesToBits(bytes);
-    const train = prngSyms(Q.train, SEED_Q[M]), data = bitsToQam(bits, M), syms = train.concat(data);
+    const train = prngSyms(Q.train, 7), data = bitsToSyms(bits), syms = train.concat(data);
     const p0 = LC + GAP, total = p0 + syms.length * Q.L + TAIL, sig = new Float32Array(total);
     sig.set(chirp(true), 0);
     const ramp = 24;
@@ -115,11 +91,11 @@
         sig[idx] = a * (I * Math.cos(th) + Qv * Math.sin(th));
       }
     }
-    return { mode: 'QPSK', M, mod: modName(M), signal: sig, bytes, bits, syms: data, train, params: qpskParams(syms.length, M) };
+    return { mode: 'QPSK', signal: sig, bytes, bits, syms: data, train, params: qpskParams(syms.length) };
   }
-  function qpskParams(nsym, M) {
+  function qpskParams(nsym) {
     const vB = FS / Q.L;
-    return [['Sóng mang fc', Q.fc + ' Hz'], ['Thời gian 1 ký hiệu tB', (Q.L / FS * 1000) + ' ms'], ['Tốc độ baud vB', vB + ' baud'], ['Điều chế', modName(M) + ' · ' + MOD[M].b + ' bit/ký hiệu'], ['Tốc độ bit vb = ' + MOD[M].b + '·vB', MOD[M].b * vB + ' b/s'], ['Ký hiệu huấn luyện (pilot)', Q.train], ['Số ký hiệu', nsym]];
+    return [['Sóng mang fc', Q.fc + ' Hz'], ['Thời gian 1 ký hiệu tB', (Q.L / FS * 1000) + ' ms'], ['Tốc độ baud vB', vB + ' baud'], ['Tốc độ bit vb', 2 * vB + ' b/s'], ['Ký hiệu huấn luyện (pilot)', Q.train], ['Số ký hiệu', nsym]];
   }
   function demodQPSK(x, pos) {
     const p0 = pos + LC + GAP, need = n => p0 + n * Q.L;
@@ -129,53 +105,23 @@
       return [2 * r / Q.winL, 2 * i / Q.winL];
     };
     if (x.length < need(Q.train + 4)) return { wait: true };
-    // Huấn luyện: thử dãy của từng M, dãy khớp cho Y/X gần như hằng số (độ kết dính ≈ 1)
-    const Yt = []; for (let s = 0; s < Q.train; s++) Yt.push(one(s));
-    let best = null;
-    for (const Mc of MODS) {
-      const tr = prngSyms(Q.train, SEED_Q[Mc]); let hr = 0, hi = 0, e = 0;
-      for (let s = 0; s < Q.train; s++) { const y = Yt[s], t = tr[s], d = t[0] * t[0] + t[1] * t[1], a = (y[0] * t[0] + y[1] * t[1]) / d, b = (y[1] * t[0] - y[0] * t[1]) / d; hr += a; hi += b; e += a * a + b * b; }
-      hr /= Q.train; hi /= Q.train; const coh = (hr * hr + hi * hi) / (e / Q.train || 1e-20);
-      if (!best || coh > best.coh) best = { M: Mc, hr, hi, coh, tr };
-    }
-    const M = best.M, nb = MOD[M].b, raw = [], eq = [];
-    if (best.hr * best.hr + best.hi * best.hi < 1e-10) return { fail: 'Không thấy tín hiệu' };
-    // Cân bằng 4 hệ số (bình phương tối thiểu trên 16 ký hiệu huấn luyện):
-    // Y_s = a·X_s + b·X_s* + c·X_{s-1} + d·X_{s-1}*  (tiếng vọng làm ký hiệu trước lọt sang, cửa sổ cắt làm sinh thành phần ảnh X*)
-    const tr = best.tr, phi = (X, P) => [X, [X[0], -X[1]], P, [P[0], -P[1]]];
-    const rows = tr.map((X, s) => phi(X, s ? tr[s - 1] : [0, 0]));
-    const w = cls(rows, Yt) || [[best.hr, best.hi], [0, 0], [0, 0], [0, 0]];
-    let psi = 0, prev = tr[Q.train - 1]; const bits = [];
-    const dec = (s) => { const y0 = one(s); raw.push(y0);
-      const c = Math.cos(psi), sn = Math.sin(psi), y = [y0[0] * c + y0[1] * sn, y0[1] * c - y0[0] * sn];
-      const isi = cadd(cmul(w[2], prev), cmul(w[3], [prev[0], -prev[1]])), R = [y[0] - isi[0], y[1] - isi[1]];
-      // a·X + b·X* = R  →  hệ 2×2 thực theo u = Re X, v = Im X
-      const p = cadd(w[0], w[1]), q = cmul([0, 1], [w[0][0] - w[1][0], w[0][1] - w[1][1]]), det = p[0] * q[1] - q[0] * p[1] || 1e-20;
-      const u = (R[0] * q[1] - q[0] * R[1]) / det, v = (p[0] * R[1] - R[0] * p[1]) / det;
-      eq.push([u, v]); const bb = qamDemap(u, v, M); bits.push(...bb); const Xh = qamMap(bb, M);
-      const Yh = cadd(cadd(cmul(w[0], Xh), cmul(w[1], [Xh[0], -Xh[1]])), isi);
-      psi += 0.15 * Math.atan2(y[1] * Yh[0] - y[0] * Yh[1], y[0] * Yh[0] + y[1] * Yh[1]); prev = Xh; };
-    const first = Math.ceil(8 / nb);
-    for (let s = 0; s < first; s++) dec(Q.train + s);
-    const len = bitsToBytes(bits)[0], nsym = Math.ceil((len + 2) * 8 / nb);
+    const train = prngSyms(Q.train, 7), raw = [], eq = [];
+    let hr = 0, hi = 0;
+    for (let s = 0; s < Q.train; s++) { const y = one(s), t = train[s]; raw.push(y); // H = Y/X
+      const d = t[0] * t[0] + t[1] * t[1]; hr += (y[0] * t[0] + y[1] * t[1]) / d; hi += (y[1] * t[0] - y[0] * t[1]) / d; }
+    hr /= Q.train; hi /= Q.train;
+    const hm = hr * hr + hi * hi; if (hm < 1e-10) return { fail: 'Không thấy tín hiệu' };
+    let psi = 0; const bits = [];
+    const dec = (s) => { const y = one(s); raw.push(y);
+      let zr = (y[0] * hr + y[1] * hi) / hm, zi = (y[1] * hr - y[0] * hi) / hm;
+      const c = Math.cos(psi), sn = Math.sin(psi); const ar = zr * c + zi * sn, ai = zi * c - zr * sn;
+      const nn = nearest(ar, ai); psi += 0.15 * Math.atan2(ai * nn[0] - ar * nn[1], ar * nn[0] + ai * nn[1]);
+      eq.push([ar, ai]); const b = qpskDemap(ar, ai); bits.push(b[0], b[1]); };
+    for (let s = 0; s < 4; s++) dec(Q.train + s);
+    const len = bitsToBytes(bits)[0], nsym = (len + 2) * 4;
     if (x.length < need(Q.train + nsym) + Q.L) return { wait: true, len };
-    for (let s = first; s < nsym; s++) dec(Q.train + s);
-    return finish('QPSK', bits, raw, eq, { H: w[0], M, mod: modName(M), coh: best.coh, end: need(Q.train + nsym) });
-  }
-  const cmul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]], cadd = (a, b) => [a[0] + b[0], a[1] + b[1]];
-  function cls(rows, y) { // bình phương tối thiểu phức: giải (ΦᴴΦ) w = Φᴴ y bằng khử Gauss
-    const n = rows[0].length, A = [], B = [];
-    for (let i = 0; i < n; i++) { A.push([]); let br = 0, bi = 0;
-      for (let j = 0; j < n; j++) { let sr = 0, si = 0; rows.forEach(r => { const p = cmul([r[i][0], -r[i][1]], r[j]); sr += p[0]; si += p[1]; }); A[i].push([sr, si]); }
-      rows.forEach((r, k) => { const p = cmul([r[i][0], -r[i][1]], y[k]); br += p[0]; bi += p[1]; }); B.push([br, bi]); }
-    for (let i = 0; i < n; i++) A[i][i][0] += 1e-9;
-    for (let c = 0; c < n; c++) {
-      let pv = c; for (let r = c + 1; r < n; r++) if (Math.hypot(...A[r][c]) > Math.hypot(...A[pv][c])) pv = r;
-      [A[c], A[pv]] = [A[pv], A[c]]; [B[c], B[pv]] = [B[pv], B[c]];
-      const d = A[c][c], dm = d[0] * d[0] + d[1] * d[1]; if (dm < 1e-30) return null; const inv = [d[0] / dm, -d[1] / dm];
-      for (let r = 0; r < n; r++) if (r !== c) { const f = cmul(A[r][c], inv); for (let j = c; j < n; j++) { const p = cmul(f, A[c][j]); A[r][j] = [A[r][j][0] - p[0], A[r][j][1] - p[1]]; } const p = cmul(f, B[c]); B[r] = [B[r][0] - p[0], B[r][1] - p[1]]; }
-    }
-    return B.map((b, i) => cmul(b, (() => { const d = A[i][i], dm = d[0] * d[0] + d[1] * d[1]; return [d[0] / dm, -d[1] / dm]; })()));
+    for (let s = 4; s < nsym; s++) dec(Q.train + s);
+    return finish('QPSK', bits, raw.slice(Q.train), eq, { H: [hr, hi], end: need(Q.train + nsym) });
   }
 
   function finish(mode, bits, raw, eq, extra) {
@@ -197,30 +143,29 @@
     for (let n = 0; n < O.N; n++) o[O.G + n] = re[n];
     return o;
   }
-  const trainO = (M = 4) => prngSyms(O.K, SEED_O[M]), pilotO = () => prngSyms(O.pilots.length, 23);
-  function buildOFDM(text, M) {
-    M = MOD[M] ? M : 4; const nb = MOD[M].b;
+  const trainO = () => prngSyms(O.K, 11), pilotO = () => prngSyms(O.pilots.length, 23);
+  function buildOFDM(text) {
     const bytes = frameBytes(text, O.maxBytes), bits = bytesToBits(bytes);
-    const half = O.data.length / 2, per = half * nb, nd = Math.ceil(bits.length / per), pad = bits.concat(new Array(nd * per - bits.length).fill(0));
-    const syms = [], tr = trainO(M), pv = pilotO();
+    const half = O.data.length / 2, per = half * 2, nd = Math.ceil(bits.length / per), pad = bits.concat(new Array(nd * per - bits.length).fill(0));
+    const syms = [], tr = trainO(), pv = pilotO();
     let m = new Map(); for (let i = 0; i < O.K; i++) m.set(O.k0 + i, tr[i]); const ts = ofdmSymbol(m); syms.push(ts, ts);
     const grid = [];
     for (let s = 0; s < nd; s++) {
       m = new Map(); O.pilots.forEach((k, i) => m.set(k, pv[i]));
       const col = [];
-      O.data.forEach((k, i) => { const u = i % half, v = qamMap(pad.slice(s * per + nb * u, s * per + nb * u + nb), M); m.set(k, v); if (i < half) col.push(v); });
+      O.data.forEach((k, i) => { const u = i % half, v = qpskMap(pad[s * per + 2 * u], pad[s * per + 2 * u + 1]); m.set(k, v); if (i < half) col.push(v); });
       grid.push(col); syms.push(ofdmSymbol(m));
     }
     let peak = 0; for (const s of syms) for (const v of s) peak = Math.max(peak, Math.abs(v));
     const L = O.N + O.G, p0 = LC + GAP, sig = new Float32Array(p0 + syms.length * L + TAIL);
     sig.set(chirp(false), 0);
     syms.forEach((s, j) => { for (let n = 0; n < L; n++) sig[p0 + j * L + n] = 0.9 * s[n] / peak; });
-    return { mode: 'OFDM', M, mod: modName(M), signal: sig, bytes, bits, syms: grid.flat(), params: ofdmParams(nd, M) };
+    return { mode: 'OFDM', signal: sig, bytes, bits, syms: grid.flat(), params: ofdmParams(nd) };
   }
-  function ofdmParams(nd, M) {
-    const dF = FS / O.N, Ts = (O.N + O.G) / FS, vb = O.data.length / 2 * MOD[M].b / Ts;
+  function ofdmParams(nd) {
+    const dF = FS / O.N, Ts = (O.N + O.G) / FS, vb = O.data.length / Ts;
     return [['N (kích thước IFFT)', O.N], ['G (khoảng bảo vệ)', O.G + ' mẫu = ' + (O.G / FS * 1000).toFixed(2) + ' ms'], ['K (sóng mang có ích)', O.K + ' (' + (O.k0 * dF).toFixed(0) + '–' + ((O.k0 + O.K - 1) * dF).toFixed(0) + ' Hz)'],
-      ['Điều chế mỗi sóng mang', modName(M) + ' · ' + MOD[M].b + ' bit'], ['Pilot mỗi symbol (Df = 4)', O.pilots.length], ['Sóng mang dữ liệu', O.data.length + ' (mỗi ký hiệu gửi 2 lần ở 2 tần số)'], ['ΔF', dF.toFixed(3) + ' Hz'], ['Ts = (N+G)/Fs', (Ts * 1000).toFixed(2) + ' ms'], ['vb (dữ liệu)', (vb / 1000).toFixed(2) + ' kb/s'], ['Số symbol', '2 huấn luyện + ' + nd + ' dữ liệu']];
+      ['Pilot mỗi symbol (Df = 4)', O.pilots.length], ['Sóng mang dữ liệu', O.data.length + ' (mỗi ký hiệu gửi 2 lần ở 2 tần số)'], ['ΔF', dF.toFixed(3) + ' Hz'], ['Ts = (N+G)/Fs', (Ts * 1000).toFixed(2) + ' ms'], ['vb (dữ liệu)', (vb / 1000).toFixed(2) + ' kb/s'], ['Số symbol', '2 huấn luyện + ' + nd + ' dữ liệu']];
   }
   function ofdmFFT(x, st) {
     const re = new Float64Array(O.N), im = new Float64Array(O.N);
@@ -234,18 +179,8 @@
     const Sm = [];
     for (let d = -300; d <= 300; d += 4) { let s = 0; const m = p0 + d; for (let i = 0; i < O.G; i++) s += (x[m + i] || 0) * (x[m + i + O.N] || 0); Sm.push([d, s]); }
     // Ước lượng kênh từ symbol huấn luyện
-    const [r0, i0] = ofdmFFT(x, p0 + off), [r1, i1] = ofdmFFT(x, p0 + L + off);
-    // Thử dãy huấn luyện của từng M: dãy đúng cho Ĥ(k) trơn theo k (sóng mang kề nhau gần giống nhau)
-    let H = null, M = 4, coh = -1;
-    for (const Mc of MODS) {
-      const tr = trainO(Mc), Hc = new Map();
-      for (let i = 0; i < O.K; i++) { const k = O.k0 + i, t = tr[i], a = (r0[k] + r1[k]) / 2, b = (i0[k] + i1[k]) / 2; Hc.set(k, [a * t[0] + b * t[1], b * t[0] - a * t[1]]); }
-      let sr = 0, si = 0, sa = 0;
-      for (let k = O.k0 + 1; k < O.k0 + O.K; k++) { const p = Hc.get(k), q = Hc.get(k - 1); sr += p[0] * q[0] + p[1] * q[1]; si += p[1] * q[0] - p[0] * q[1]; sa += Math.hypot(p[0], p[1]) * Math.hypot(q[0], q[1]); }
-      const c = Math.hypot(sr, si) / (sa || 1e-20);
-      if (c > coh) { coh = c; H = Hc; M = Mc; }
-    }
-    const nb = MOD[M].b;
+    const tr = trainO(), [r0, i0] = ofdmFFT(x, p0 + off), [r1, i1] = ofdmFFT(x, p0 + L + off), H = new Map();
+    for (let i = 0; i < O.K; i++) { const k = O.k0 + i, t = tr[i], a = (r0[k] + r1[k]) / 2, b = (i0[k] + i1[k]) / 2; H.set(k, [a * t[0] + b * t[1], b * t[0] - a * t[1]]); }
     const pv = pilotO(), bits = [], raw = [], eq = [];
     const decSym = (j) => {
       const [re, im] = ofdmFFT(x, p0 + (j + 1) * L + off);
@@ -268,15 +203,15 @@
         const ni = A.y[1] * A.he[0] - A.y[0] * A.he[1] + B.y[1] * B.he[0] - B.y[0] * B.he[1];
         const d = A.he[0] ** 2 + A.he[1] ** 2 + B.he[0] ** 2 + B.he[1] ** 2 || 1e-12;
         raw.push(A.y); const z = [nr / d, ni / d]; eq.push(z);
-        bits.push(...qamDemap(z[0], z[1], M));
+        const bb = qpskDemap(z[0], z[1]); bits.push(bb[0], bb[1]);
       }
     };
     decSym(1);
-    const len = bitsToBytes(bits)[0], per = O.data.length / 2 * nb, nd = Math.ceil((len + 2) * 8 / per);
+    const len = bitsToBytes(bits)[0], per = O.data.length, nd = Math.ceil((len + 2) * 8 / per);
     if (x.length < p0 + (nd + 2) * L + L / 2) return { wait: true, len };
     for (let j = 2; j <= nd; j++) decSym(j);
     const Hmag = [...H].map(([k, h]) => [k * FS / O.N, Math.hypot(h[0], h[1])]);
-    return finish('OFDM', bits, raw, eq, { Sm, Hmag, M, mod: modName(M), coh, end: p0 + (nd + 2) * L });
+    return finish('OFDM', bits, raw, eq, { Sm, Hmag, end: p0 + (nd + 2) * L });
   }
 
   // ---------- Phát hiện chirp bằng tương quan (qua FFT) ----------
@@ -330,5 +265,5 @@
     return o;
   }
 
-  root.DSP = { MOD, MODS, qamPoints, modName, FS, fft, buildQPSK, buildOFDM, decode, detect, resample, Q, O, LC, GAP, bytesToBits, textToBytes };
+  root.DSP = { FS, fft, buildQPSK, buildOFDM, decode, detect, resample, Q, O, LC, GAP, bytesToBits, textToBytes };
 })(typeof window !== 'undefined' ? window : globalThis);

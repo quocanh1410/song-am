@@ -62,7 +62,7 @@ footer{margin-top:28px;padding-top:8px;border-top:1px solid var(--line);font-siz
 </head>
 <body>
 <div class="wrap">
-<div class="bar"><span>ET3901 · Thông tin vô tuyến</span><span>Modem âm thanh · QPSK / OFDM · Fs 48 kHz</span></div>
+<div class="bar"><span>ET3901 · Thông tin vô tuyến</span><span>Modem âm thanh · 4/8/16-QAM · OFDM · Fs 48 kHz</span></div>
 <h1>Truyền tin bằng sóng âm</h1>
 <p class="lead">Điện thoại phát, laptop thu. Chữ → bit → ký hiệu QPSK → (OFDM) → loa → không khí → micro → đồng bộ → ước lượng kênh → bit → chữ.</p>
 <nav><a href="#phat" id="t-phat">1 · Phát</a><a href="#thu" id="t-thu">2 · Thu</a></nav>
@@ -72,14 +72,15 @@ footer{margin-top:28px;padding-top:8px;border-top:1px solid var(--line);font-siz
     <div class="panel">
       <h2>Tin cần gửi</h2>
       <textarea id="msg" maxlength="200">Xin chào thầy! Đây là tin gửi bằng sóng âm.</textarea>
-      <div class="row" role="radiogroup" aria-label="Kiểu điều chế">
-        <label><input type="radio" name="mode" id="m-qpsk" value="QPSK" checked> QPSK</label>
+      <div class="row" role="radiogroup" aria-label="Kiểu truyền">
+        <label><input type="radio" name="mode" id="m-qpsk" value="QPSK" checked> Một sóng mang</label>
         <label><input type="radio" name="mode" id="m-ofdm" value="OFDM"> OFDM</label>
+        <label>Điều chế <select id="modM"><option value="4">4-QAM (QPSK)</option><option value="8">8-QAM</option><option value="16">16-QAM</option></select></label>
         <label>Lặp <select id="rep"><option value="1">1 lần</option><option value="3">3 lần</option></select></label>
         <label>Âm lượng <input id="vol" type="range" min="0.1" max="1" step="0.05" value="0.8"></label>
       </div>
       <div class="row"><button id="play">Phát</button><span id="pstat" class="status"></span></div>
-      <p class="note">Không nghe thấy gì? Tăng âm lượng điện thoại, tắt chế độ im lặng, và mở link bằng Safari/Chrome thay vì trong app.<br>QPSK: chậm (200 b/s) nhưng chắc. OFDM: nhanh hơn, cần phòng yên tĩnh. Đặt máy cách nhau 20–50 cm.</p>
+      <p class="note">Không nghe thấy gì? Tăng âm lượng điện thoại, tắt chế độ im lặng, và mở link bằng Safari/Chrome thay vì trong app.<br>Một sóng mang: chậm nhưng chắc. OFDM: nhanh hơn nhiều, cần phòng yên tĩnh. 8-QAM, 16-QAM nhanh hơn 4-QAM nhưng cần đặt máy gần (10–30 cm) và ít ồn. Bên thu tự nhận ra kiểu điều chế.</p>
     </div>
     <div class="panel">
       <h2>Thông số</h2>
@@ -91,7 +92,7 @@ footer{margin-top:28px;padding-top:8px;border-top:1px solid var(--line);font-siz
     <div id="txbits" class="bits"></div>
   </div>
   <div class="figs">
-    <figure><canvas id="cTxConst" class="sq"></canvas><figcaption><b>Hình 1.</b> Chòm sao phát: 10→1+j, 00→−1+j, 01→−1−j, 11→1−j.</figcaption></figure>
+    <figure><canvas id="cTxConst" class="sq"></canvas><figcaption><b>Hình 1.</b> Chòm sao phát (ô vuông = điểm chuẩn kèm nhãn bit). 2 bit đầu chọn góc phần tư như QPSK: 10, 00, 01, 11.</figcaption></figure>
     <figure><canvas id="cTxSpec" class="sq"></canvas><figcaption><b>Hình 2.</b> Phổ tín hiệu phát (dB), 0–9 kHz.</figcaption></figure>
   </div>
   <figure class="wide"><canvas id="cTxWave"></canvas><figcaption><b>Hình 3.</b> Tín hiệu ra loa: chirp đồng bộ → khoảng lặng → huấn luyện → dữ liệu.</figcaption></figure>
@@ -120,7 +121,7 @@ footer{margin-top:28px;padding-top:8px;border-top:1px solid var(--line);font-siz
 </section>
 <footer>Lã Quốc Anh · 20233247 · ĐH Bách khoa Hà Nội</footer>
 </div>
-<script src="dsp.js?v=20261230c"></script>
+<script src="dsp.js?v=20261230d"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -157,17 +158,17 @@ function line(c, pts, opt) {
   g.fillText(fy(y1), 2, T + 10); g.fillText(fy(y0), 2, T + H);
   if (opt.mark != null) { g.strokeStyle = css('--red'); g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(opt.mark), T); g.lineTo(X(opt.mark), T + H); g.stroke(); }
 }
-function constel(c, pts, color) {
-  const [g, w, h] = prep(c), s = Math.min(w, h) - 12; let mx = 0.9; for (const p of pts) mx = Math.max(mx, Math.abs(p[0]), Math.abs(p[1]));
+function constel(c, pts, color, M) {
+  const [g, w, h] = prep(c), s = Math.min(w, h) - 12; let mx = 0.9; const ref = M ? DSP.qamPoints(M) : [];
+  for (const p of pts) mx = Math.max(mx, Math.abs(p[0]), Math.abs(p[1])); for (const r of ref) mx = Math.max(mx, Math.abs(r.p[0]) * 1.25, Math.abs(r.p[1]) * 1.25);
   const L = (w - s) / 2, T = (h - s) / 2, cx = w / 2, cy = h / 2, k = s * .46 / mx; frame(g, L, T, s, s, 8, 8);
   g.strokeStyle = css('--line'); g.beginPath(); g.moveTo(L, cy + .5); g.lineTo(L + s, cy + .5); g.moveTo(cx + .5, T); g.lineTo(cx + .5, T + s); g.stroke();
-  g.setLineDash([3, 3]); g.beginPath(); g.arc(cx, cy, k, 0, 7); g.stroke(); g.setLineDash([]);
-  g.fillStyle = css('--mut'); g.font = MONO;
-  [['10', 1, 1], ['00', -1, 1], ['01', -1, -1], ['11', 1, -1]].forEach(([l, a, b]) => g.fillText(l, cx + a * .707 * k + (a > 0 ? 7 : -21), cy - b * .707 * k + (b > 0 ? -7 : 16)));
-  g.fillText('I', L + s - 10, cy - 4); g.fillText('Q', cx + 4, T + 12);
+  g.fillStyle = css('--mut'); g.font = MONO; g.fillText('I', L + s - 10, cy - 4); g.fillText('Q', cx + 4, T + 12);
   g.fillStyle = color || css('--blue'); g.globalAlpha = pts.length > 200 ? .45 : .8;
   for (const p of pts) g.fillRect(cx + p[0] * k - 1.5, cy - p[1] * k - 1.5, 3, 3);
-  g.globalAlpha = 1;
+  g.globalAlpha = 1; g.strokeStyle = css('--ink'); g.fillStyle = css('--mut'); g.font = (M === 16 ? '10px' : '11px') + ' "IBM Plex Mono",monospace'; g.textAlign = 'center';
+  for (const r of ref) { const X = cx + r.p[0] * k, Y = cy - r.p[1] * k; g.strokeRect(X - 4.5, Y - 4.5, 9, 9); g.fillText(r.bits, X, Y + (r.p[1] >= 0 ? -9 : 17)); }
+  g.textAlign = 'start';
 }
 function spectrum(c, x) {
   const N = 8192, re = new Float64Array(N), im = new Float64Array(N), acc = new Float64Array(N / 2); let cnt = 0;
@@ -184,16 +185,18 @@ addEventListener('hashchange', route);
 // ---------- PHÁT ----------
 let tx = null, actx = null;
 const mode = () => document.querySelector('input[name=mode]:checked').value;
-function build() { tx = mode() === 'QPSK' ? DSP.buildQPSK($('msg').value) : DSP.buildOFDM($('msg').value); return tx; }
+const modM = () => +$('modM').value;
+const kind = m => m === 'QPSK' ? 'Một sóng mang' : 'OFDM';
+function build() { tx = mode() === 'QPSK' ? DSP.buildQPSK($('msg').value, modM()) : DSP.buildOFDM($('msg').value, modM()); return tx; }
 function drawTx() {
   build();
-  $('params').innerHTML = [['Kiểu điều chế', tx.mode], ['Fs', '48 000 Hz'], ...tx.params, ['Số byte', (tx.bytes.length - 2) + ' + 2'], ['Thời gian phát', (tx.signal.length / DSP.FS).toFixed(2) + ' s']]
+  $('params').innerHTML = [['Kiểu truyền', kind(tx.mode)], ['Fs', '48 000 Hz'], ...tx.params, ['Số byte', (tx.bytes.length - 2) + ' + 2'], ['Thời gian phát', (tx.signal.length / DSP.FS).toFixed(2) + ' s']]
     .map(([a, b]) => '<tr><td>' + a + '</td><td>' + String(b).replace(/</g, '&lt;') + '</td></tr>').join('');
   $('txbits').textContent = bitStr(tx.bits.slice(0, 256)) + (tx.bits.length > 256 ? ' …' : '') + '   [' + tx.bits.length + ' bit]';
-  constel($('cTxConst'), tx.syms.slice(0, 400), css('--red'));
+  constel($('cTxConst'), tx.syms.slice(0, 400), css('--red'), tx.M);
   wave($('cTxWave'), tx.signal); spectrum($('cTxSpec'), tx.signal);
 }
-['msg', 'm-qpsk', 'm-ofdm'].forEach(id => $(id).addEventListener('input', () => { clearTimeout(drawTx.t); drawTx.t = setTimeout(drawTx, 250); }));
+['msg', 'm-qpsk', 'm-ofdm', 'modM'].forEach(id => $(id).addEventListener('input', () => { clearTimeout(drawTx.t); drawTx.t = setTimeout(drawTx, 250); }));
 function wavBlob(x) { // PCM 16 bit, mono, 48 kHz
   const n = x.length, b = new ArrayBuffer(44 + n * 2), d = new DataView(b), w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
   w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
@@ -237,15 +240,15 @@ function resampleChunk(x, fsIn) { // nội suy tuyến tính có nhớ pha giữ
 }
 function show(r) {
   $('out').className = 'rx ' + (r.ok ? 'ok' : 'bad');
-  $('out').innerHTML = '<div class="meta">RX · ' + r.mode + ' · ' + r.len + ' byte · checksum <b>' + (r.ok ? 'OK' : 'SAI') + '</b></div><div class="txt"></div>';
+  $('out').innerHTML = '<div class="meta">RX · ' + kind(r.mode) + ' · ' + r.mod + ' · ' + r.len + ' byte · checksum <b>' + (r.ok ? 'OK' : 'SAI') + '</b></div><div class="txt"></div>';
   $('out').querySelector('.txt').textContent = r.text || '(rỗng)';
-  constel($('cRaw'), r.raw.slice(0, 600), css('--red')); constel($('cEq'), r.eq.slice(0, 600));
+  constel($('cRaw'), r.raw.slice(0, 600), css('--red')); constel($('cEq'), r.eq.slice(0, 600), null, r.M);
   $('rxbits').textContent = bitStr(r.bits.slice(0, 512)) + (r.bits.length > 512 ? ' …' : '');
   const a = Math.max(0, r.detect.pos - 4800), b = Math.min(buf.length, r.end + 4800);
   wave($('cRxWave'), buf.subarray(a, b), [r.detect.pos - a]);
   $('ofdmPlots').hidden = r.mode !== 'OFDM';
   if (r.mode === 'OFDM') { line($('cH'), r.Hmag, { y0: 0, xl0: Math.round(r.Hmag[0][0]) + ' Hz', xl1: Math.round(r.Hmag[r.Hmag.length - 1][0]) + ' Hz' }); line($('cS'), r.Sm, { mark: 0, xl0: '−300', xl1: '+300 mẫu' }); }
-  log(r.mode + '  ' + r.len + ' B  corr=' + r.detect.score.toFixed(2) + '  ' + (r.ok ? 'OK' : 'LỖI') + '  "' + (r.text || '').slice(0, 40) + '"');
+  log(kind(r.mode) + '  ' + r.mod + '  ' + r.len + ' B  corr=' + r.detect.score.toFixed(2) + '  ' + (r.ok ? 'OK' : 'LỖI') + '  "' + (r.text || '').slice(0, 40) + '"');
 }
 function scan() {
   const from = Math.max(consumed, buf.length - DSP.FS * 8); if (buf.length - from < DSP.LC * 3) return;
@@ -287,6 +290,7 @@ route();
 addEventListener('resize', () => { if (!$('phat').hidden) drawTx(); });
 }
 </script>
+
 
 </body>
 </html>

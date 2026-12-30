@@ -57,15 +57,65 @@ td:last-child{text-align:right;font-size:13px}
 .rx .meta b{font-weight:500}.rx.ok .meta b{color:var(--ok)}.rx.bad .meta b{color:var(--red)}
 .rx .txt{font-size:22px;font-weight:500;margin-top:4px;overflow-wrap:anywhere;min-height:1.4em}
 #log{font-size:12.5px;color:var(--mut);max-height:130px;overflow:auto;white-space:pre-wrap}
+.cfg summary{cursor:pointer;font-weight:500;list-style:none;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;min-height:28px;align-items:center}
+.cfg summary::-webkit-details-marker{display:none}
+.cfg summary>span:first-child::before{content:"▸ ";color:var(--mut)}.cfg[open] summary>span:first-child::before{content:"▾ "}
+.cfg .sum{font:12.5px "IBM Plex Mono",monospace;color:var(--mut)}
+.cfgcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:12px}
+@media(max-width:760px){.cfgcols{grid-template-columns:minmax(0,1fr)}}
+.cfg fieldset{border:1px solid var(--line);margin:0;padding:8px 12px 10px;min-width:0}
+.cfg legend{font:500 12px "IBM Plex Mono",monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);padding:0 4px}
+.f{display:grid;grid-template-columns:minmax(0,1fr) 124px;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.f input,.f select{width:100%;font:13px "IBM Plex Mono",monospace;border:1px solid var(--line);background:var(--bg);color:inherit;padding:5px 6px;border-radius:0}
+.f output{font:13px "IBM Plex Mono",monospace;text-align:right}
+.f.d{color:var(--mut)}
+.warn{margin:10px 0 0;padding:0;list-style:none;font-size:13px;color:var(--red)}
+.warn li::before{content:"! ";font-weight:600}
+#cfglink{flex:1;min-width:200px;font:12px "IBM Plex Mono",monospace;border:1px solid var(--line);background:var(--bg);color:var(--mut);padding:6px}
+button.sec{background:transparent;color:var(--ink)}
+button.sec:hover{background:var(--ink);color:var(--paper)}
 footer{margin-top:28px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:var(--mut)}
 </style>
 </head>
 <body>
 <div class="wrap">
-<div class="bar"><span>ET3901 · Thông tin vô tuyến</span><span>Modem âm thanh · QPSK / OFDM · Fs 48 kHz</span></div>
+<div class="bar"><span>ET3901 · Thông tin vô tuyến</span><span>Modem âm thanh · QPSK / OFDM · <span id="barfs">Fs 48 kHz</span></span></div>
 <h1>Truyền tin bằng sóng âm</h1>
 <p class="lead">Điện thoại phát, laptop thu. Chữ → bit → ký hiệu QPSK → (OFDM) → loa → không khí → micro → đồng bộ → ước lượng kênh → bit → chữ.</p>
 <nav><a href="#phat" id="t-phat">1 · Phát</a><a href="#thu" id="t-thu">2 · Thu</a></nav>
+
+<details class="panel cfg" id="cfgbox" style="margin-bottom:16px">
+  <summary><span>Cấu hình thông số</span><span class="sum" id="cfgsum"></span></summary>
+  <div class="cfgcols">
+    <fieldset><legend>Chung</legend>
+      <label class="f">Fs (Hz)<select id="c-fs"><option>8000</option><option>16000</option><option>22050</option><option>32000</option><option>44100</option><option>48000</option></select></label>
+      <p class="note" style="margin:4px 0 0">Chirp đồng bộ: 100 ms, quét trong 1,5–6,5 kHz (thu hẹp nếu Fs nhỏ).</p>
+    </fieldset>
+    <fieldset><legend>QPSK</legend>
+      <label class="f">Sóng mang fc (Hz)<input id="c-fc" type="number" min="100" step="50"></label>
+      <label class="f">Thời gian 1 ký hiệu tB (ms)<input id="c-tb" type="number" min="0.5" step="0.5"></label>
+      <label class="f">Tốc độ baud vB<input id="c-vb" type="number" min="1" step="1"></label>
+      <div class="f d">Tốc độ bit vb = 2·vB<output id="o-vbit"></output></div>
+      <div class="f d">Số mẫu / ký hiệu<output id="o-L"></output></div>
+    </fieldset>
+    <fieldset><legend>OFDM</legend>
+      <label class="f">N (kích thước IFFT)<select id="c-N"><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option></select></label>
+      <label class="f">G (khoảng bảo vệ, mẫu)<input id="c-G" type="number" min="0" step="16"></label>
+      <label class="f">Tần số bắt đầu (Hz)<input id="c-f0" type="number" min="100" step="50"></label>
+      <label class="f">K (số sóng mang)<input id="c-K" type="number" min="4" step="1"></label>
+      <label class="f">Df (pilot cách nhau)<input id="c-Df" type="number" min="2" max="16" step="1"></label>
+      <label class="f">Gửi lặp 2 bản (MRC)<select id="c-rep"><option value="1">có</option><option value="0">không</option></select></label>
+      <div class="f d">ΔF = Fs/N<output id="o-dF"></output></div>
+      <div class="f d">G (ms) · Ts = (N+G)/Fs<output id="o-Ts"></output></div>
+      <div class="f d">Dải sóng mang<output id="o-band"></output></div>
+      <div class="f d">vb (dữ liệu)<output id="o-ovb"></output></div>
+    </fieldset>
+  </div>
+  <ul class="warn" id="cfgwarn"></ul>
+  <div class="row"><button id="cfgapply">Áp dụng</button><button class="sec" id="cfgreset">Mặc định</button></div>
+  <p class="note">Hai máy phải dùng <b>cùng thông số</b>. Áp dụng xong, mở link dưới đây trên máy còn lại:</p>
+  <div class="row" style="margin-top:6px"><input id="cfglink" readonly aria-label="Link cấu hình"><button class="sec" id="cfgcopy">Sao chép</button></div>
+</details>
 
 <section id="phat">
   <div class="cols">
@@ -187,7 +237,7 @@ const mode = () => document.querySelector('input[name=mode]:checked').value;
 function build() { tx = mode() === 'QPSK' ? DSP.buildQPSK($('msg').value) : DSP.buildOFDM($('msg').value); return tx; }
 function drawTx() {
   build();
-  $('params').innerHTML = [['Kiểu điều chế', tx.mode], ['Fs', '48 000 Hz'], ...tx.params, ['Số byte', (tx.bytes.length - 2) + ' + 2'], ['Thời gian phát', (tx.signal.length / DSP.FS).toFixed(2) + ' s']]
+  $('params').innerHTML = [['Kiểu điều chế', tx.mode], ['Fs', String(DSP.FS).replace(/\B(?=(\d{3})+$)/g, ' ') + ' Hz'], ...tx.params, ['Số byte', (tx.bytes.length - 2) + ' + 2'], ['Thời gian phát', (tx.signal.length / DSP.FS).toFixed(2) + ' s']]
     .map(([a, b]) => '<tr><td>' + a + '</td><td>' + String(b).replace(/</g, '&lt;') + '</td></tr>').join('');
   $('txbits').textContent = bitStr(tx.bits.slice(0, 256)) + (tx.bits.length > 256 ? ' …' : '') + '   [' + tx.bits.length + ' bit]';
   constel($('cTxConst'), tx.syms.slice(0, 400), css('--red'));
@@ -282,6 +332,35 @@ $('file').addEventListener('change', async e => {
     $('rstat').textContent = found ? 'Đã giải mã ' + found + ' khung từ file.' : 'Không tìm thấy khung nào trong file.';
   } catch (err) { $('rstat').textContent = 'Không đọc được file: ' + err.message; }
 });
+
+// ---------- CẤU HÌNH ----------
+const KEYS = ['fs', 'fc', 'tb', 'N', 'G', 'f0', 'K', 'Df', 'rep'];
+function fromURL() { const c = {}; try { const p = new URLSearchParams(location.search); KEYS.forEach(k => { if (p.has(k) && isFinite(+p.get(k))) c[k] = +p.get(k); }); } catch (e) {} return Object.assign({}, DSP.DEF, c); }
+function toInputs(c) { KEYS.forEach(k => $('c-' + k).value = c[k]); $('c-vb').value = +(1000 / c.tb).toFixed(3); }
+function fromInputs() { const c = {}; KEYS.forEach(k => c[k] = +$('c-' + k).value); return c; }
+function linkFor(c) { const p = new URLSearchParams(); KEYS.forEach(k => { if (c[k] !== DSP.DEF[k]) p.set(k, c[k]); }); const q = p.toString(); let base = location.origin + location.pathname; if (!/^https?:/.test(base)) base = 'https://quocanh1410.github.io/song-am/'; return base + (q ? '?' + q : '') + location.hash; }
+function derived() {
+  const c = fromInputs(), L = Math.round(c.tb * c.fs / 1000), dF = c.fs / c.N, Ts = (c.N + c.G) / c.fs, k0 = Math.max(1, Math.round(c.f0 / dF)), K = Math.max(2, Math.min(c.K, c.N / 2 - 1 - k0));
+  let pil = 0; for (let i = 0; i < K; i++) if (c.Df > 0 && i % c.Df === 0) pil++; const D = K - pil, U = c.rep ? Math.floor(D / 2) : D;
+  $('o-vbit').value = +(2000 / c.tb).toFixed(2) + ' b/s'; $('o-L').value = L + ' mẫu';
+  $('o-dF').value = dF.toFixed(3) + ' Hz'; $('o-Ts').value = (c.G / c.fs * 1000).toFixed(1) + ' · ' + (Ts * 1000).toFixed(1) + ' ms';
+  $('o-band').value = (k0 * dF).toFixed(0) + '–' + ((k0 + K - 1) * dF).toFixed(0) + ' Hz'; $('o-ovb').value = (2 * U / Ts / 1000).toFixed(2) + ' kb/s';
+  $('cfgwarn').replaceChildren(...DSP.check(c).map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+}
+function summary(c) { $('barfs').textContent = 'Fs ' + (c.fs / 1000) + ' kHz'; $('cfgsum').textContent = 'Fs ' + c.fs + ' · fc ' + c.fc + ' Hz · tB ' + c.tb + ' ms · N ' + c.N + ' · G ' + c.G + ' · Df ' + c.Df; }
+function applyCfg(c) {
+  DSP.configure(c); summary(c); $('cfglink').value = linkFor(c);
+  try { const p = new URLSearchParams(); KEYS.forEach(k => { if (c[k] !== DSP.DEF[k]) p.set(k, c[k]); }); history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : '') + location.hash); } catch (e) {}
+  buf = new Float32Array(0); consumed = 0; carry = 0;
+  if (!$('phat').hidden) drawTx();
+}
+$('c-tb').addEventListener('input', () => { const t = +$('c-tb').value; if (t > 0) $('c-vb').value = +(1000 / t).toFixed(3); derived(); });
+$('c-vb').addEventListener('input', () => { const v = +$('c-vb').value; if (v > 0) $('c-tb').value = +(1000 / v).toFixed(4); derived(); });
+KEYS.filter(k => k !== 'tb').forEach(k => $('c-' + k).addEventListener('input', derived));
+$('cfgapply').addEventListener('click', () => { applyCfg(fromInputs()); log('Đổi thông số: ' + $('cfgsum').textContent); });
+$('cfgreset').addEventListener('click', () => { toInputs(DSP.DEF); derived(); applyCfg(Object.assign({}, DSP.DEF)); });
+$('cfgcopy').addEventListener('click', async () => { $('cfglink').select(); try { await navigator.clipboard.writeText($('cfglink').value); $('cfgcopy').textContent = 'Đã chép'; } catch (e) { $('cfgcopy').textContent = 'Chọn & chép tay'; } setTimeout(() => $('cfgcopy').textContent = 'Sao chép', 1500); });
+{ const c0 = fromURL(); toInputs(c0); derived(); DSP.configure(c0); summary(c0); $('cfglink').value = linkFor(c0); if (KEYS.some(k => c0[k] !== DSP.DEF[k])) $('cfgbox').open = true; }
 
 route();
 addEventListener('resize', () => { if (!$('phat').hidden) drawTx(); });

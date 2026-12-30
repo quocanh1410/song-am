@@ -1,7 +1,7 @@
 // dsp.js – xử lý tín hiệu cho hệ thống thu phát bằng sóng âm (QPSK + OFDM)
 // Dùng chung cho trang web và cho bản thử nghiệm Node.
 (function (root) {
-  const FS = 48000;
+  let FS = 48000;
 
   // ---------- FFT radix-2 (tại chỗ) ----------
   function fft(re, im, inv) {
@@ -61,9 +61,9 @@
   }
 
   // ---------- Chirp đồng bộ khung ----------
-  const LC = 4800, GAP = 2400, TAIL = 4800;
+  let LC = 4800, GAP = 2400, TAIL = 4800, CH = [1500, 6500];
   function chirp(up) {
-    const f0 = up ? 1500 : 6500, f1 = up ? 6500 : 1500, T = LC / FS, o = new Float32Array(LC), ramp = 240;
+    const f0 = up ? CH[0] : CH[1], f1 = up ? CH[1] : CH[0], T = LC / FS, o = new Float32Array(LC), ramp = Math.round(0.005 * FS);
     for (let n = 0; n < LC; n++) {
       const t = n / FS; let a = 0.9;
       if (n < ramp) a *= 0.5 - 0.5 * Math.cos(Math.PI * n / ramp);
@@ -80,7 +80,7 @@
     const train = prngSyms(Q.train, 7), data = bitsToSyms(bits), syms = train.concat(data);
     const p0 = LC + GAP, total = p0 + syms.length * Q.L + TAIL, sig = new Float32Array(total);
     sig.set(chirp(true), 0);
-    const ramp = 24;
+    const ramp = Math.max(4, Math.round(0.0005 * FS));
     for (let s = 0; s < syms.length; s++) {
       const [I, Qv] = syms[s];
       for (let n = 0; n < Q.L; n++) {
@@ -95,7 +95,7 @@
   }
   function qpskParams(nsym) {
     const vB = FS / Q.L;
-    return [['Sóng mang fc', Q.fc + ' Hz'], ['Thời gian 1 ký hiệu tB', (Q.L / FS * 1000) + ' ms'], ['Tốc độ baud vB', vB + ' baud'], ['Tốc độ bit vb', 2 * vB + ' b/s'], ['Ký hiệu huấn luyện (pilot)', Q.train], ['Số ký hiệu', nsym]];
+    return [['Sóng mang fc', Q.fc + ' Hz'], ['Thời gian 1 ký hiệu tB', +(Q.L / FS * 1000).toFixed(3) + ' ms'], ['Tốc độ baud vB', +vB.toFixed(2) + ' baud'], ['Tốc độ bit vb', +(2 * vB).toFixed(2) + ' b/s'], ['Ký hiệu huấn luyện (pilot)', Q.train], ['Số ký hiệu', nsym]];
   }
   function demodQPSK(x, pos) {
     const p0 = pos + LC + GAP, need = n => p0 + n * Q.L;
@@ -131,9 +131,9 @@
   }
 
   // ---------- OFDM ----------
-  const O = { N: 1024, G: 512, k0: 48, K: 96, Df: 4, early: 64, maxBytes: 255 };
-  O.pilots = []; O.data = [];
-  for (let i = 0; i < O.K; i++) (i % O.Df === 0 ? O.pilots : O.data).push(O.k0 + i);
+  const O = { N: 1024, G: 512, k0: 48, K: 96, Df: 4, early: 64, rep: true, U: 36, maxBytes: 255 };
+  function layoutO() { O.pilots = []; O.data = []; for (let i = 0; i < O.K; i++) (O.Df > 0 && i % O.Df === 0 ? O.pilots : O.data).push(O.k0 + i); O.U = O.rep ? Math.floor(O.data.length / 2) : O.data.length; }
+  layoutO();
   function ofdmSymbol(map) { // map: Map(k → [re, im]) → mẫu thực N + G
     const re = new Float64Array(O.N), im = new Float64Array(O.N);
     for (const [k, v] of map) { re[k] = v[0]; im[k] = v[1]; re[O.N - k] = v[0]; im[O.N - k] = -v[1]; }
@@ -146,7 +146,7 @@
   const trainO = () => prngSyms(O.K, 11), pilotO = () => prngSyms(O.pilots.length, 23);
   function buildOFDM(text) {
     const bytes = frameBytes(text, O.maxBytes), bits = bytesToBits(bytes);
-    const half = O.data.length / 2, per = half * 2, nd = Math.ceil(bits.length / per), pad = bits.concat(new Array(nd * per - bits.length).fill(0));
+    const half = O.U, per = half * 2, nd = Math.ceil(bits.length / per), pad = bits.concat(new Array(nd * per - bits.length).fill(0));
     const syms = [], tr = trainO(), pv = pilotO();
     let m = new Map(); for (let i = 0; i < O.K; i++) m.set(O.k0 + i, tr[i]); const ts = ofdmSymbol(m); syms.push(ts, ts);
     const grid = [];
@@ -163,9 +163,9 @@
     return { mode: 'OFDM', signal: sig, bytes, bits, syms: grid.flat(), params: ofdmParams(nd) };
   }
   function ofdmParams(nd) {
-    const dF = FS / O.N, Ts = (O.N + O.G) / FS, vb = O.data.length / Ts;
+    const dF = FS / O.N, Ts = (O.N + O.G) / FS, vb = 2 * O.U / Ts;
     return [['N (kích thước IFFT)', O.N], ['G (khoảng bảo vệ)', O.G + ' mẫu = ' + (O.G / FS * 1000).toFixed(2) + ' ms'], ['K (sóng mang có ích)', O.K + ' (' + (O.k0 * dF).toFixed(0) + '–' + ((O.k0 + O.K - 1) * dF).toFixed(0) + ' Hz)'],
-      ['Pilot mỗi symbol (Df = 4)', O.pilots.length], ['Sóng mang dữ liệu', O.data.length + ' (mỗi ký hiệu gửi 2 lần ở 2 tần số)'], ['ΔF', dF.toFixed(3) + ' Hz'], ['Ts = (N+G)/Fs', (Ts * 1000).toFixed(2) + ' ms'], ['vb (dữ liệu)', (vb / 1000).toFixed(2) + ' kb/s'], ['Số symbol', '2 huấn luyện + ' + nd + ' dữ liệu']];
+      ['Pilot mỗi symbol (Df = ' + O.Df + ')', O.pilots.length], ['Sóng mang dữ liệu', O.data.length + (O.rep ? ' (mỗi ký hiệu gửi 2 lần ở 2 tần số)' : ' (không lặp)')], ['ΔF = Fs/N', dF.toFixed(3) + ' Hz'], ['Ts = (N+G)/Fs', (Ts * 1000).toFixed(2) + ' ms'], ['vb (dữ liệu)', (vb / 1000).toFixed(2) + ' kb/s'], ['Số symbol', '2 huấn luyện + ' + nd + ' dữ liệu']];
   }
   function ofdmFFT(x, st) {
     const re = new Float64Array(O.N), im = new Float64Array(O.N);
@@ -195,27 +195,61 @@
       let cr = 0, ci = 0, amp = 0; for (const [k, a, b] of rp) { const ph = -slope * (k - kc); cr += a * Math.cos(ph) - b * Math.sin(ph); ci += a * Math.sin(ph) + b * Math.cos(ph); amp += Math.hypot(a, b); }
       const ph0 = Math.atan2(ci, cr); amp /= rp.length;
       const rAt = k => { const ph = ph0 + slope * (k - kc); return [amp * Math.cos(ph), amp * Math.sin(ph)]; };
-      const half = O.data.length / 2, Y = O.data.map(k => { const h = H.get(k), r = rAt(k);
+      const half = O.U, Y = O.data.map(k => { const h = H.get(k), r = rAt(k);
         return { y: [re[k], im[k]], he: [h[0] * r[0] - h[1] * r[1], h[0] * r[1] + h[1] * r[0]] }; });
-      for (let u = 0; u < half; u++) { // kết hợp 2 bản sao (phân tập tần số, MRC)
-        const A = Y[u], B = Y[u + half];
-        const nr = A.y[0] * A.he[0] + A.y[1] * A.he[1] + B.y[0] * B.he[0] + B.y[1] * B.he[1];
-        const ni = A.y[1] * A.he[0] - A.y[0] * A.he[1] + B.y[1] * B.he[0] - B.y[0] * B.he[1];
-        const d = A.he[0] ** 2 + A.he[1] ** 2 + B.he[0] ** 2 + B.he[1] ** 2 || 1e-12;
-        raw.push(A.y); const z = [nr / d, ni / d]; eq.push(z);
+      for (let u = 0; u < half; u++) { // gộp các bản sao (phân tập tần số, MRC); không lặp thì chính là ZF
+        const cp = O.rep ? [Y[u], Y[u + half]] : [Y[u]]; let nr = 0, ni = 0, d = 0;
+        for (const A of cp) { nr += A.y[0] * A.he[0] + A.y[1] * A.he[1]; ni += A.y[1] * A.he[0] - A.y[0] * A.he[1]; d += A.he[0] ** 2 + A.he[1] ** 2; }
+        d = d || 1e-12; raw.push(cp[0].y); const z = [nr / d, ni / d]; eq.push(z);
         const bb = qpskDemap(z[0], z[1]); bits.push(bb[0], bb[1]);
       }
     };
     decSym(1);
-    const len = bitsToBytes(bits)[0], per = O.data.length, nd = Math.ceil((len + 2) * 8 / per);
+    const len = bitsToBytes(bits)[0], per = 2 * O.U, nd = Math.ceil((len + 2) * 8 / per);
     if (x.length < p0 + (nd + 2) * L + L / 2) return { wait: true, len };
     for (let j = 2; j <= nd; j++) decSym(j);
     const Hmag = [...H].map(([k, h]) => [k * FS / O.N, Math.hypot(h[0], h[1])]);
     return finish('OFDM', bits, raw, eq, { Sm, Hmag, end: p0 + (nd + 2) * L });
   }
 
+
+  // ---------- Cấu hình thông số (hai bên phải giống nhau) ----------
+  const DEF = { fs: 48000, fc: 3000, tb: 10, N: 1024, G: 512, f0: 2250, K: 96, Df: 4, rep: 1 };
+  function configure(c) {
+    c = Object.assign({}, DEF, c || {});
+    FS = c.fs; LC = Math.round(0.1 * FS); GAP = Math.round(0.05 * FS); TAIL = LC;
+    CH = [Math.min(1500, 0.1 * FS), Math.min(6500, 0.42 * FS)];
+    Q.fc = c.fc; Q.L = Math.max(8, Math.round(c.tb * FS / 1000));
+    Q.win0 = Math.round(Q.L * 128 / 480);
+    const cyc = Math.floor((Q.L - Q.win0) * Q.fc / FS);           // số chu kỳ sóng mang nguyên trong cửa sổ
+    Q.winL = cyc >= 1 ? Math.min(Q.L - Q.win0, Math.round(cyc * FS / Q.fc)) : Q.L - Q.win0;
+    O.N = c.N; O.G = c.G; O.Df = c.Df; O.rep = !!+c.rep; O.early = Math.min(64, Math.floor(O.G / 4));
+    O.k0 = Math.max(1, Math.round(c.f0 * O.N / FS)); O.K = Math.max(2, Math.min(c.K, O.N / 2 - 1 - O.k0)); layoutO();
+    TPL = { up: chirp(true), down: chirp(false) };
+    Object.assign(root.DSP, { FS, LC, GAP, cfg: c });
+    return c;
+  }
+  function check(c) { // cảnh báo thông số không hợp lý
+    const w = [], L = Math.round(c.tb * c.fs / 1000), cyc = c.fc * c.tb / 1000;
+    if (c.fc >= c.fs / 2) w.push('fc phải nhỏ hơn Fs/2 = ' + c.fs / 2 + ' Hz (Nyquist).');
+    else if (c.fc > 0.4 * c.fs) w.push('fc quá gần Fs/2: sóng mang chỉ còn ' + (c.fs / c.fc).toFixed(1) + ' mẫu/chu kỳ.');
+    if (c.fc < 500) w.push('fc dưới 500 Hz: loa điện thoại phát rất yếu.');
+    if (c.fc > 8000) w.push('fc trên 8 kHz: loa/micro suy hao mạnh, dễ mất tín hiệu.');
+    if (cyc < 4) w.push('tB chỉ chứa ' + cyc.toFixed(1) + ' chu kỳ sóng mang (nên ≥ 4).');
+    if (c.tb < 3) w.push('tB < 3 ms: ngắn hơn tiếng vọng trong phòng, dễ bị nhiễu liên ký hiệu.');
+    if (L < 16) w.push('tB chỉ có ' + L + ' mẫu.');
+    const dF = c.fs / c.N, k0 = Math.round(c.f0 / dF), top = (k0 + c.K - 1) * dF;
+    if (k0 + c.K >= c.N / 2) w.push('OFDM: dải sóng mang vượt Fs/2, K bị cắt còn ' + Math.max(2, c.N / 2 - 1 - k0) + '.');
+    if (top > 8000) w.push('OFDM: sóng mang cao nhất ' + top.toFixed(0) + ' Hz, trên 8 kHz dễ bị suy hao.');
+    if (c.G / c.fs * 1000 < 4) w.push('OFDM: GI = ' + (c.G / c.fs * 1000).toFixed(1) + ' ms, ngắn hơn tiếng vọng trong phòng → dễ ISI.');
+    if (c.Df < 2 || c.Df >= c.K) w.push('OFDM: Df nên từ 2 đến K/2.');
+    if (c.Df > 8) w.push('OFDM: pilot thưa (Df > 8) → bám pha kém.');
+    if (dF < 10) w.push('OFDM: Δf = ' + dF.toFixed(1) + ' Hz rất nhỏ, nhạy với lệch đồng hồ.');
+    return w;
+  }
+
   // ---------- Phát hiện chirp bằng tương quan (qua FFT) ----------
-  const TPL = { up: chirp(true), down: chirp(false) };
+  let TPL = { up: chirp(true), down: chirp(false) };
   function correlate(x, tpl) {
     const n = nextPow2(x.length + tpl.length), ar = new Float64Array(n), ai = new Float64Array(n), br = new Float64Array(n), bi = new Float64Array(n);
     ar.set(x); for (let i = 0; i < tpl.length; i++) br[i] = tpl[tpl.length - 1 - i];
@@ -265,5 +299,5 @@
     return o;
   }
 
-  root.DSP = { FS, fft, buildQPSK, buildOFDM, decode, detect, resample, Q, O, LC, GAP, bytesToBits, textToBytes };
+  root.DSP = { configure, check, DEF,  FS, fft, buildQPSK, buildOFDM, decode, detect, resample, Q, O, LC, GAP, bytesToBits, textToBytes };
 })(typeof window !== 'undefined' ? window : globalThis);
